@@ -5,6 +5,7 @@ Which post brought someone to a signup form or checkout? This n8n workflow creat
 ## Workflow screenshot
 
 ![Content Conversion Attribution Workflow](1.png)
+![Content Conversion Attribution Workflow](2.png)
 
 > **Note:** The screenshot shows the original Arabic workflow. The downloadable workflow is fully translated into English.
 

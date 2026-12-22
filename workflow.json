@@ -1,0 +1,1564 @@
+{
+  "name": "Content Conversion Attribution",
+  "active": false,
+  "nodes": [
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000001",
+      "name": "Register Content",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.4,
+      "position": [
+        -1000,
+        -220
+      ],
+      "parameters": {
+        "authentication": "n8nUserAuth",
+        "requireExecuteAccess": true,
+        "formTitle": "Register Content",
+        "formDescription": "Assign a unique key to one post. Use the generated tracking URL in your call to action.",
+        "formFields": {
+          "values": [
+            {
+              "fieldName": "trackKey",
+              "fieldLabel": "Unique tracking key (e.g. IG-REEL-01)",
+              "fieldType": "text",
+              "requiredField": true
+            },
+            {
+              "fieldName": "campaignName",
+              "fieldLabel": "Campaign name",
+              "fieldType": "text",
+              "requiredField": true
+            },
+            {
+              "fieldName": "contentName",
+              "fieldLabel": "Post title",
+              "fieldType": "text",
+              "requiredField": true
+            },
+            {
+              "fieldName": "platform",
+              "fieldLabel": "Platform",
+              "fieldType": "text",
+              "requiredField": true
+            },
+            {
+              "fieldName": "postUrl",
+              "fieldLabel": "Post URL (optional)",
+              "fieldType": "text",
+              "requiredField": false
+            },
+            {
+              "fieldName": "destinationUrl",
+              "fieldLabel": "Signup or checkout URL",
+              "fieldType": "text",
+              "requiredField": true
+            }
+          ]
+        },
+        "responseMode": "lastNode",
+        "options": {
+          "appendAttribution": false,
+          "buttonLabel": "Create tracking URL"
+        }
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000002",
+      "name": "Ensure Content Table",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -760,
+        -220
+      ],
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "creator_content_attribution",
+        "columns": {
+          "column": [
+            {
+              "name": "recordType",
+              "type": "string"
+            },
+            {
+              "name": "trackKey",
+              "type": "string"
+            },
+            {
+              "name": "campaignName",
+              "type": "string"
+            },
+            {
+              "name": "contentName",
+              "type": "string"
+            },
+            {
+              "name": "platform",
+              "type": "string"
+            },
+            {
+              "name": "postUrl",
+              "type": "string"
+            },
+            {
+              "name": "destinationUrl",
+              "type": "string"
+            },
+            {
+              "name": "taggedUrl",
+              "type": "string"
+            },
+            {
+              "name": "eventId",
+              "type": "string"
+            },
+            {
+              "name": "eventType",
+              "type": "string"
+            },
+            {
+              "name": "occurredAt",
+              "type": "string"
+            },
+            {
+              "name": "value",
+              "type": "string"
+            },
+            {
+              "name": "currency",
+              "type": "string"
+            },
+            {
+              "name": "attributionStatus",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "onError": "continueErrorOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000003",
+      "name": "Build Tracking URL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -520,
+        -220
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const MAX_TEXT = 500;\nconst MAX_URL = 2000;\nconst KEY_RE = /^[A-Za-z0-9_-]{1,60}$/;\nconst EVENT_ID_RE = /^[A-Za-z0-9:_-]{1,120}$/;\n\nfunction clean(value) { return typeof value === 'string' ? value.trim() : ''; }\n\nfunction validHttpsUrl(value, optional = false) {\n  if (optional && !clean(value)) return true;\n  try {\n    if (typeof value !== 'string' || value.length > MAX_URL) return false;\n    const url = new URL(value);\n    const host = url.hostname.toLowerCase().replace(/\\.$/, '');\n    if (url.protocol !== 'https:' || !host || url.username || url.password) return false;\n    if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.test')) return false;\n    if (/^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(host) || host.includes(':') || !host.includes('.')) return false;\n    return true;\n  } catch { return false; }\n}\n\nfunction isoWithZone(value) {\n  return typeof value === 'string' && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(value) && Number.isFinite(Date.parse(value));\n}\n\nfunction makeTaggedUrl(destinationUrl, platform, campaignName, trackKey) {\n  const url = new URL(destinationUrl);\n  const source = clean(platform).toLowerCase().normalize('NFKC').replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'social';\n  url.searchParams.set('utm_source', source);\n  url.searchParams.set('utm_medium', 'social');\n  url.searchParams.set('utm_campaign', clean(campaignName));\n  url.searchParams.set('utm_content', clean(trackKey));\n  return url.toString();\n}\n\nfunction validateContent(input) {\n  const d = input && typeof input === 'object' && !Array.isArray(input) ? input : {};\n  const errors = [];\n  const trackKey = clean(d.trackKey), campaignName = clean(d.campaignName), contentName = clean(d.contentName);\n  const platform = clean(d.platform), postUrl = clean(d.postUrl), destinationUrl = clean(d.destinationUrl);\n  if (!KEY_RE.test(trackKey)) errors.push('Use 1 to 60 letters, digits, underscores or hyphens for the tracking key.');\n  if (!campaignName || campaignName.length > 120) errors.push('Enter a campaign name of up to 120 characters.');\n  if (!contentName || contentName.length > 160) errors.push('Enter a post title of up to 160 characters.');\n  if (!platform || platform.length > 80) errors.push('Enter a platform of up to 80 characters.');\n  if (postUrl && !validHttpsUrl(postUrl)) errors.push('Enter a valid HTTPS post URL or leave it blank.');\n  if (!validHttpsUrl(destinationUrl)) errors.push('Enter a public HTTPS destination URL.');\n  let taggedUrl = '';\n  if (!errors.length) {\n    taggedUrl = makeTaggedUrl(destinationUrl, platform, campaignName, trackKey);\n    if (taggedUrl.length > MAX_URL) errors.push('Shorten the URL or campaign name to fit the tracking parameters.');\n  }\n  if (errors.length) return { ok: false, state: 'invalid_input', errors, summary: 'Correct the fields and resubmit.' };\n  return {\n    ok: true,\n    record: { recordType: 'content', trackKey, campaignName, contentName, platform, postUrl, destinationUrl, taggedUrl, eventId: '', eventType: '', occurredAt: '', value: '', currency: '', attributionStatus: '' },\n  };\n}\n\nconst r=validateContent($('Register Content').first().json);return [{json:r}];"
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000004",
+      "name": "Valid Content?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -280,
+        -220
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c5a5a005-if-3",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000005",
+      "name": "Read Tracking Keys",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -40,
+        -100
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "creator_content_attribution"
+        },
+        "matchType": "anyCondition",
+        "filters": {
+          "conditions": []
+        },
+        "returnAll": true,
+        "options": {}
+      },
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000006",
+      "name": "Check Tracking Key",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        200,
+        -100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const reg=$('Build Tracking URL').first().json;const rows=$input.all().map(x=>x.json);const duplicate=rows.some(r=>r.recordType==='content'&&String(r.trackKey||'').trim()===reg.record.trackKey);const d=reg.record;const esc=s=>String(s??'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));return [{json:{...reg,isDuplicate:duplicate,record:reg.record,html:duplicate?'<main lang=\"en\" dir=\"ltr\" style=\"font-family:system-ui;max-width:720px;margin:24px auto;line-height:1.8\"><h1>Tracking key already in use</h1><p>Choose another key for a different post. No duplicate was added.</p></main>':'<main lang=\"en\" dir=\"ltr\" style=\"font-family:system-ui;max-width:720px;margin:24px auto;line-height:1.8\"><h1>Tracking URL ready</h1><p><b>'+esc(d.contentName)+'</b> — '+esc(d.platform)+'</p><p>Copy this link into your call to action.</p><p dir=\"ltr\" style=\"overflow-wrap:anywhere\"><a href=\"'+esc(d.taggedUrl)+'\">'+esc(d.taggedUrl)+'</a></p><p>To add a post URL later, edit the existing content row in the table.</p><small>The key links a conversion to a post without proving causation.</small></main>'}}];"
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000007",
+      "name": "Key Already Used?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c5a5a005-if-6",
+              "leftValue": "={{ $json.isDuplicate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000008",
+      "name": "Save Content",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        -200
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "creator_content_attribution"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "recordType": "={{ $('Check Tracking Key').first().json.record.recordType || '' }}",
+            "trackKey": "={{ $('Check Tracking Key').first().json.record.trackKey || '' }}",
+            "campaignName": "={{ $('Check Tracking Key').first().json.record.campaignName || '' }}",
+            "contentName": "={{ $('Check Tracking Key').first().json.record.contentName || '' }}",
+            "platform": "={{ $('Check Tracking Key').first().json.record.platform || '' }}",
+            "postUrl": "={{ $('Check Tracking Key').first().json.record.postUrl || '' }}",
+            "destinationUrl": "={{ $('Check Tracking Key').first().json.record.destinationUrl || '' }}",
+            "taggedUrl": "={{ $('Check Tracking Key').first().json.record.taggedUrl || '' }}",
+            "eventId": "={{ $('Check Tracking Key').first().json.record.eventId || '' }}",
+            "eventType": "={{ $('Check Tracking Key').first().json.record.eventType || '' }}",
+            "occurredAt": "={{ $('Check Tracking Key').first().json.record.occurredAt || '' }}",
+            "value": "={{ $('Check Tracking Key').first().json.record.value || '' }}",
+            "currency": "={{ $('Check Tracking Key').first().json.record.currency || '' }}",
+            "attributionStatus": "={{ $('Check Tracking Key').first().json.record.attributionStatus || '' }}"
+          },
+          "schema": [
+            {
+              "id": "recordType",
+              "displayName": "recordType",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "trackKey",
+              "displayName": "trackKey",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "campaignName",
+              "displayName": "campaignName",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "contentName",
+              "displayName": "contentName",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "platform",
+              "displayName": "platform",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "postUrl",
+              "displayName": "postUrl",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "destinationUrl",
+              "displayName": "destinationUrl",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "taggedUrl",
+              "displayName": "taggedUrl",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "eventId",
+              "displayName": "eventId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "eventType",
+              "displayName": "eventType",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "occurredAt",
+              "displayName": "occurredAt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "value",
+              "displayName": "value",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "currency",
+              "displayName": "currency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "attributionStatus",
+              "displayName": "attributionStatus",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000009",
+      "name": "Show Tracking URL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        920,
+        -200
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r=$('Check Tracking Key').first().json;return [{json:{html:r.html}}];"
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000010",
+      "name": "Show Duplicate Key",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r=$('Check Tracking Key').first().json;return [{json:{html:r.html}}];"
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000011",
+      "name": "Show Input Errors",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        -360
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r=$input.first().json;const esc=s=>String(s??'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));const errors=(r.errors||[]).map(x=>'<li>'+esc(x)+'</li>').join('');return [{json:{html:'<main lang=\"en\" dir=\"ltr\" style=\"font-family:system-ui;max-width:720px;margin:24px auto;line-height:1.8\"><h1>Post not registered</h1><ul>'+errors+'</ul></main>'}}];"
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000012",
+      "name": "Show Storage Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        920,
+        -360
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{json:{html:\"<main lang=\\\"en\\\" dir=\\\"ltr\\\" style=\\\"font-family:system-ui;max-width:720px;margin:24px auto;line-height:1.8;color:#202124\\\"><h1>Could not save content</h1><p>Check table access and columns. Inspect the table before retrying.</p></main>\"}}];"
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000013",
+      "name": "Registration Result",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        1160,
+        -200
+      ],
+      "parameters": {
+        "operation": "completion",
+        "respondWith": "showText",
+        "responseText": "={{ $json.html }}"
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000014",
+      "name": "Receive Conversion",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1000,
+        380
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "creator-content-attribution",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000015",
+      "name": "Validate Conversion",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -760,
+        380
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const MAX_TEXT = 500;\nconst MAX_URL = 2000;\nconst KEY_RE = /^[A-Za-z0-9_-]{1,60}$/;\nconst EVENT_ID_RE = /^[A-Za-z0-9:_-]{1,120}$/;\n\nfunction clean(value) { return typeof value === 'string' ? value.trim() : ''; }\n\nfunction validHttpsUrl(value, optional = false) {\n  if (optional && !clean(value)) return true;\n  try {\n    if (typeof value !== 'string' || value.length > MAX_URL) return false;\n    const url = new URL(value);\n    const host = url.hostname.toLowerCase().replace(/\\.$/, '');\n    if (url.protocol !== 'https:' || !host || url.username || url.password) return false;\n    if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.test')) return false;\n    if (/^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(host) || host.includes(':') || !host.includes('.')) return false;\n    return true;\n  } catch { return false; }\n}\n\nfunction isoWithZone(value) {\n  return typeof value === 'string' && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(value) && Number.isFinite(Date.parse(value));\n}\n\nfunction validateConversion(rawInput, now = new Date(Math.floor(Date.now()/1000)*1000).toISOString().replace(\".000Z\",\"Z\")) {\n  const raw = rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput) ? rawInput : {};\n  const payload = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : raw;\n  const errors = [];\n  const eventId = clean(payload.eventId), trackKey = clean(payload.trackKey), eventType = clean(payload.eventType);\n  const occurredAt = clean(payload.occurredAt) || now;\n  const valueProvided = payload.value !== undefined && payload.value !== null && payload.value !== '';\n  const value = valueProvided ? Number(payload.value) : null;\n  const currency = clean(payload.currency).toUpperCase();\n  if (!EVENT_ID_RE.test(eventId)) errors.push('eventId must be unique and contain no personal data.');\n  if (!KEY_RE.test(trackKey)) errors.push('trackKey must use a valid tracking key.');\n  if (!['signup', 'order', 'lead'].includes(eventType)) errors.push('eventType must be signup, order or lead.');\n  if (!isoWithZone(occurredAt)) errors.push('occurredAt must include an ISO timestamp and time zone.');\n  if (valueProvided && (!Number.isFinite(value) || value < 0 || value > 1000000000)) errors.push('Value must be between 0 and 1000000000.');\n  if (valueProvided && !/^[A-Z]{3}$/.test(currency)) errors.push('Include a three-letter currency code with the value.');\n  if (!valueProvided && currency) errors.push('Omit currency when no value is supplied.');\n  if (errors.length) return { ok: false, errors, summary: 'Invalid conversion. No event was saved.' };\n  return { ok: true, event: { recordType: 'conversion', eventId, trackKey, eventType, occurredAt, value: valueProvided ? String(value) : '', currency: valueProvided ? currency : '' } };\n}\n\nconst raw=$input.first()?.json??{};const headers=raw.headers||{};const supplied=String(headers['x-attribution-secret']||headers['X-Attribution-Secret']||'');const secret='CHANGE_ME_TO_A_LONG_RANDOM_SECRET';const authOk=secret.length>=32&&!secret.startsWith('CHANGE_ME_')&&supplied===secret;const result=validateConversion(raw);const ok=authOk&&result.ok;return [{json:{ok,httpCode:authOk?(result.ok?200:400):401,errors:authOk?result.errors:['Missing or invalid webhook secret.'],event:result.event||null,body:authOk?(result.ok?{accepted:true,eventId:result.event.eventId}:{accepted:false,error:'invalid_event'}):{accepted:false,error:'unauthorized'}}}];"
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000016",
+      "name": "Authorized and Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -520,
+        380
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c5a5a005-if-15",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000017",
+      "name": "Ensure Event Table",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -280,
+        380
+      ],
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "creator_content_attribution",
+        "columns": {
+          "column": [
+            {
+              "name": "recordType",
+              "type": "string"
+            },
+            {
+              "name": "trackKey",
+              "type": "string"
+            },
+            {
+              "name": "campaignName",
+              "type": "string"
+            },
+            {
+              "name": "contentName",
+              "type": "string"
+            },
+            {
+              "name": "platform",
+              "type": "string"
+            },
+            {
+              "name": "postUrl",
+              "type": "string"
+            },
+            {
+              "name": "destinationUrl",
+              "type": "string"
+            },
+            {
+              "name": "taggedUrl",
+              "type": "string"
+            },
+            {
+              "name": "eventId",
+              "type": "string"
+            },
+            {
+              "name": "eventType",
+              "type": "string"
+            },
+            {
+              "name": "occurredAt",
+              "type": "string"
+            },
+            {
+              "name": "value",
+              "type": "string"
+            },
+            {
+              "name": "currency",
+              "type": "string"
+            },
+            {
+              "name": "attributionStatus",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "onError": "continueErrorOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000018",
+      "name": "Read Attribution Records",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -40,
+        380
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "creator_content_attribution"
+        },
+        "matchType": "anyCondition",
+        "filters": {
+          "conditions": []
+        },
+        "returnAll": true,
+        "options": {}
+      },
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000019",
+      "name": "Match Conversion",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        200,
+        380
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const MAX_TEXT = 500;\nconst MAX_URL = 2000;\nconst KEY_RE = /^[A-Za-z0-9_-]{1,60}$/;\nconst EVENT_ID_RE = /^[A-Za-z0-9:_-]{1,120}$/;\n\nfunction clean(value) { return typeof value === 'string' ? value.trim() : ''; }\n\nfunction validHttpsUrl(value, optional = false) {\n  if (optional && !clean(value)) return true;\n  try {\n    if (typeof value !== 'string' || value.length > MAX_URL) return false;\n    const url = new URL(value);\n    const host = url.hostname.toLowerCase().replace(/\\.$/, '');\n    if (url.protocol !== 'https:' || !host || url.username || url.password) return false;\n    if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.test')) return false;\n    if (/^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(host) || host.includes(':') || !host.includes('.')) return false;\n    return true;\n  } catch { return false; }\n}\n\nfunction isoWithZone(value) {\n  return typeof value === 'string' && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(value) && Number.isFinite(Date.parse(value));\n}\n\nfunction processConversion(event, rows) {\n  const data = (Array.isArray(rows) ? rows : []).map(row => row?.json && typeof row.json === 'object' ? row.json : row).filter(Boolean);\n  const duplicate = data.find(row => row.recordType === 'conversion' && clean(row.eventId) === event.eventId);\n  if (duplicate) return { duplicate: true, accepted: true, eventId: event.eventId, attributionStatus: 'duplicate_ignored' };\n  const content = data.find(row => row.recordType === 'content' && clean(row.trackKey) === event.trackKey);\n  return {\n    duplicate: false,\n    accepted: true,\n    eventId: event.eventId,\n    attributionStatus: content ? 'matched' : 'unmatched',\n    record: {\n      recordType: 'conversion', trackKey: event.trackKey,\n      campaignName: content?.campaignName || '', contentName: content?.contentName || '', platform: content?.platform || '',\n      postUrl: content?.postUrl || '', destinationUrl: content?.destinationUrl || '', taggedUrl: content?.taggedUrl || '',\n      eventId: event.eventId, eventType: event.eventType, occurredAt: event.occurredAt,\n      value: event.value, currency: event.currency, attributionStatus: content ? 'matched' : 'unmatched',\n    },\n  };\n}\n\nconst v=$('Validate Conversion').first().json;const rows=$input.all().map(x=>x.json);const out=processConversion(v.event,rows);return [{json:{...out,httpCode:200,body:{accepted:true,eventId:v.event.eventId,attributionStatus:out.attributionStatus,duplicate:out.duplicate}}}];"
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000020",
+      "name": "Duplicate Event?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        380
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c5a5a005-if-19",
+              "leftValue": "={{ $json.duplicate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000021",
+      "name": "Confirm Duplicate",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        680,
+        240
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.body }}",
+        "options": {
+          "responseCode": "={{ $json.httpCode }}"
+        }
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000022",
+      "name": "Save Conversion",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        440
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "creator_content_attribution"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "recordType": "={{ $('Match Conversion').first().json.record.recordType || '' }}",
+            "trackKey": "={{ $('Match Conversion').first().json.record.trackKey || '' }}",
+            "campaignName": "={{ $('Match Conversion').first().json.record.campaignName || '' }}",
+            "contentName": "={{ $('Match Conversion').first().json.record.contentName || '' }}",
+            "platform": "={{ $('Match Conversion').first().json.record.platform || '' }}",
+            "postUrl": "={{ $('Match Conversion').first().json.record.postUrl || '' }}",
+            "destinationUrl": "={{ $('Match Conversion').first().json.record.destinationUrl || '' }}",
+            "taggedUrl": "={{ $('Match Conversion').first().json.record.taggedUrl || '' }}",
+            "eventId": "={{ $('Match Conversion').first().json.record.eventId || '' }}",
+            "eventType": "={{ $('Match Conversion').first().json.record.eventType || '' }}",
+            "occurredAt": "={{ $('Match Conversion').first().json.record.occurredAt || '' }}",
+            "value": "={{ $('Match Conversion').first().json.record.value || '' }}",
+            "currency": "={{ $('Match Conversion').first().json.record.currency || '' }}",
+            "attributionStatus": "={{ $('Match Conversion').first().json.record.attributionStatus || '' }}"
+          },
+          "schema": [
+            {
+              "id": "recordType",
+              "displayName": "recordType",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "trackKey",
+              "displayName": "trackKey",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "campaignName",
+              "displayName": "campaignName",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "contentName",
+              "displayName": "contentName",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "platform",
+              "displayName": "platform",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "postUrl",
+              "displayName": "postUrl",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "destinationUrl",
+              "displayName": "destinationUrl",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "taggedUrl",
+              "displayName": "taggedUrl",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "eventId",
+              "displayName": "eventId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "eventType",
+              "displayName": "eventType",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "occurredAt",
+              "displayName": "occurredAt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "value",
+              "displayName": "value",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "currency",
+              "displayName": "currency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "attributionStatus",
+              "displayName": "attributionStatus",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000023",
+      "name": "Confirm Conversion",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        920,
+        440
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $('Match Conversion').first().json.body }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000024",
+      "name": "Reject Conversion",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        -280,
+        600
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.body }}",
+        "options": {
+          "responseCode": "={{ $json.httpCode }}"
+        }
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000025",
+      "name": "Prepare Storage Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        640
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{json:{httpCode:500,body:{accepted:false,error:'storage_failure',message:'Check storage before retrying with the same event ID.'}}}];"
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000026",
+      "name": "Return Storage Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        920,
+        640
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.body }}",
+        "options": {
+          "responseCode": "={{ $json.httpCode }}"
+        }
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000027",
+      "name": "View Conversion Report",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.4,
+      "position": [
+        -1000,
+        980
+      ],
+      "parameters": {
+        "authentication": "n8nUserAuth",
+        "requireExecuteAccess": true,
+        "formTitle": "View Conversion Report",
+        "formDescription": "Review signups, orders and leads by post. Unmatched events appear separately.",
+        "formFields": {
+          "values": []
+        },
+        "responseMode": "lastNode",
+        "options": {
+          "appendAttribution": false,
+          "buttonLabel": "Build report"
+        }
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000028",
+      "name": "Ensure Report Table",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -760,
+        980
+      ],
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "creator_content_attribution",
+        "columns": {
+          "column": [
+            {
+              "name": "recordType",
+              "type": "string"
+            },
+            {
+              "name": "trackKey",
+              "type": "string"
+            },
+            {
+              "name": "campaignName",
+              "type": "string"
+            },
+            {
+              "name": "contentName",
+              "type": "string"
+            },
+            {
+              "name": "platform",
+              "type": "string"
+            },
+            {
+              "name": "postUrl",
+              "type": "string"
+            },
+            {
+              "name": "destinationUrl",
+              "type": "string"
+            },
+            {
+              "name": "taggedUrl",
+              "type": "string"
+            },
+            {
+              "name": "eventId",
+              "type": "string"
+            },
+            {
+              "name": "eventType",
+              "type": "string"
+            },
+            {
+              "name": "occurredAt",
+              "type": "string"
+            },
+            {
+              "name": "value",
+              "type": "string"
+            },
+            {
+              "name": "currency",
+              "type": "string"
+            },
+            {
+              "name": "attributionStatus",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "onError": "continueErrorOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000029",
+      "name": "Read Report Data",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -520,
+        980
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "creator_content_attribution"
+        },
+        "matchType": "anyCondition",
+        "filters": {
+          "conditions": []
+        },
+        "returnAll": true,
+        "options": {}
+      },
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000030",
+      "name": "Build Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -280,
+        980
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const MAX_TEXT = 500;\nconst MAX_URL = 2000;\nconst KEY_RE = /^[A-Za-z0-9_-]{1,60}$/;\nconst EVENT_ID_RE = /^[A-Za-z0-9:_-]{1,120}$/;\n\nfunction clean(value) { return typeof value === 'string' ? value.trim() : ''; }\n\nfunction validHttpsUrl(value, optional = false) {\n  if (optional && !clean(value)) return true;\n  try {\n    if (typeof value !== 'string' || value.length > MAX_URL) return false;\n    const url = new URL(value);\n    const host = url.hostname.toLowerCase().replace(/\\.$/, '');\n    if (url.protocol !== 'https:' || !host || url.username || url.password) return false;\n    if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.test')) return false;\n    if (/^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(host) || host.includes(':') || !host.includes('.')) return false;\n    return true;\n  } catch { return false; }\n}\n\nfunction isoWithZone(value) {\n  return typeof value === 'string' && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(value) && Number.isFinite(Date.parse(value));\n}\n\nfunction escapeHtml(value) {\n  return String(value ?? '').replace(/[&<>\"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[char]);\n}\n\nfunction safeLink(raw, label) { return validHttpsUrl(raw, true) && clean(raw) ? '<a rel=\"noopener noreferrer\" target=\"_blank\" href=\"' + escapeHtml(raw) + '\">' + escapeHtml(label) + '</a>' : ''; }\n\nfunction buildReport(rows) {\n  const data = (Array.isArray(rows) ? rows : []).map(row => row?.json && typeof row.json === 'object' ? row.json : row).filter(Boolean);\n  const content = data.filter(row => row.recordType === 'content' && KEY_RE.test(clean(row.trackKey)));\n  const events = data.filter(row => row.recordType === 'conversion' && EVENT_ID_RE.test(clean(row.eventId)));\n  const groups = new Map(content.map(row => [row.trackKey, { ...row, counts: { signup: 0, order: 0, lead: 0 }, currencies: {}, conversionCount: 0 }]));\n  const unmatched = [];\n  let ignoredRows = data.length - content.length - events.length;\n  for (const event of events) {\n    const group = groups.get(clean(event.trackKey));\n    if (event.attributionStatus !== 'matched' || !group) { unmatched.push({ eventId: clean(event.eventId), trackKey: clean(event.trackKey), eventType: clean(event.eventType), occurredAt: clean(event.occurredAt) }); continue; }\n    group.conversionCount++;\n    if (['signup', 'order', 'lead'].includes(event.eventType)) group.counts[event.eventType]++;\n    if (event.value !== '' && event.value !== undefined && event.value !== null) {\n      const value = Number(event.value), currency = clean(event.currency).toUpperCase();\n      if (Number.isFinite(value) && value >= 0 && /^[A-Z]{3}$/.test(currency)) group.currencies[currency] = (group.currencies[currency] || 0) + value;\n      else ignoredRows++;\n    }\n  }\n  const results = [...groups.values()].map(row => ({\n    trackKey: row.trackKey, campaignName: row.campaignName, contentName: row.contentName,\n    platform: row.platform, postUrl: row.postUrl, taggedUrl: row.taggedUrl,\n    counts: row.counts, conversionCount: row.conversionCount,\n    currencies: Object.fromEntries(Object.entries(row.currencies).map(([currency, value]) => [currency, Math.round(value * 100) / 100])),\n  })).sort((a, b) => b.conversionCount - a.conversionCount || a.trackKey.localeCompare(b.trackKey));\n  const totalEvents = events.length;\n  const matchedCount = events.filter(event => event.attributionStatus === 'matched' && groups.has(clean(event.trackKey))).length;\n  const report = {\n    state: content.length ? 'review_ready' : 'no_content', contentCount: content.length, totalEvents,\n    matchedCount, unmatchedCount: unmatched.length, ignoredRows, results, unmatched: unmatched.slice(0, 100),\n    caveat: 'A tracking key associates a conversion with a post. It does not establish causation or measure clicks or impressions.',\n  };\n  report.html = renderReportHtml(report);\n  return report;\n}\n\nfunction renderReportHtml(report) {\n  const cards = report.results.map(row => {\n    const counts = 'Signups: ' + row.counts.signup + ', orders: ' + row.counts.order + ', leads: ' + row.counts.lead;\n    const currencies = Object.entries(row.currencies).map(([currency, value]) => value + ' ' + currency).join(', ') || 'No monetary value recorded';\n    const links = [safeLink(row.postUrl, 'Post'), safeLink(row.taggedUrl, 'Tracking URL')].filter(Boolean).join(' — ');\n    return '<li><b>' + escapeHtml(row.contentName) + '</b> (' + escapeHtml(row.trackKey) + ') — ' + escapeHtml(row.platform) + '<br>' + escapeHtml(row.campaignName) + '<br>' + escapeHtml(counts) + '<br>' + escapeHtml(currencies) + (links ? '<br>' + links : '') + '</li>';\n  }).join('');\n  const unmatched = report.unmatched.map(event => '<li>' + escapeHtml(event.eventId) + ' — ' + escapeHtml(event.trackKey) + ' — ' + escapeHtml(event.eventType) + ' — ' + escapeHtml(event.occurredAt) + '</li>').join('');\n  return '<main lang=\"en\" dir=\"ltr\" style=\"font-family:system-ui;max-width:780px;margin:24px auto;line-height:1.85;color:#202124\"><h1>Content conversion report</h1><p>Registered posts: ' + report.contentCount + ' — Events: ' + report.totalEvents + ' — Matched: ' + report.matchedCount + ' — Unmatched: ' + report.unmatchedCount + '</p>' +\n    (cards ? '<h2>Results by post</h2><ol>' + cards + '</ol>' : '<p>No posts registered yet.</p>') +\n    (unmatched ? '<h2>Events to review</h2><ul>' + unmatched + '</ul>' : '') +\n    (report.ignoredRows ? '<p>Invalid rows excluded: ' + report.ignoredRows + '</p>' : '') +\n    '<p><b>Attribution limits:</b> ' + escapeHtml(report.caveat) + '</p></main>';\n}\n\nconst r=buildReport($input.all().map(x=>x.json));return [{json:{html:r.html}}];"
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000031",
+      "name": "Display Report",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        0,
+        980
+      ],
+      "parameters": {
+        "operation": "completion",
+        "respondWith": "showText",
+        "responseText": "={{ $json.html }}"
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000032",
+      "name": "Show Report Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -280,
+        1160
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{json:{html:\"<main lang=\\\"en\\\" dir=\\\"ltr\\\" style=\\\"font-family:system-ui;max-width:720px;margin:24px auto;line-height:1.8;color:#202124\\\"><h1>Report unavailable</h1><p>Check access to the creator_content_attribution table and retry.</p></main>\"}}];"
+      }
+    },
+    {
+      "id": "c5a5a005-0000-4000-8000-000000000033",
+      "name": "Report Error Result",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        0,
+        1160
+      ],
+      "parameters": {
+        "operation": "completion",
+        "respondWith": "showText",
+        "responseText": "={{ $json.html }}"
+      }
+    }
+  ],
+  "connections": {
+    "Register Content": {
+      "main": [
+        [
+          {
+            "node": "Ensure Content Table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ensure Content Table": {
+      "main": [
+        [
+          {
+            "node": "Build Tracking URL",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Show Storage Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Tracking URL": {
+      "main": [
+        [
+          {
+            "node": "Valid Content?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Content?": {
+      "main": [
+        [
+          {
+            "node": "Read Tracking Keys",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Show Input Errors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Tracking Keys": {
+      "main": [
+        [
+          {
+            "node": "Check Tracking Key",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Show Storage Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Tracking Key": {
+      "main": [
+        [
+          {
+            "node": "Key Already Used?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Key Already Used?": {
+      "main": [
+        [
+          {
+            "node": "Show Duplicate Key",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Content": {
+      "main": [
+        [
+          {
+            "node": "Show Tracking URL",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Show Storage Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Show Tracking URL": {
+      "main": [
+        [
+          {
+            "node": "Registration Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Show Duplicate Key": {
+      "main": [
+        [
+          {
+            "node": "Registration Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Show Input Errors": {
+      "main": [
+        [
+          {
+            "node": "Registration Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Show Storage Error": {
+      "main": [
+        [
+          {
+            "node": "Registration Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Receive Conversion": {
+      "main": [
+        [
+          {
+            "node": "Validate Conversion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Conversion": {
+      "main": [
+        [
+          {
+            "node": "Authorized and Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Authorized and Valid?": {
+      "main": [
+        [
+          {
+            "node": "Ensure Event Table",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Conversion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ensure Event Table": {
+      "main": [
+        [
+          {
+            "node": "Read Attribution Records",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Storage Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Attribution Records": {
+      "main": [
+        [
+          {
+            "node": "Match Conversion",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Storage Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match Conversion": {
+      "main": [
+        [
+          {
+            "node": "Duplicate Event?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicate Event?": {
+      "main": [
+        [
+          {
+            "node": "Confirm Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save Conversion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Conversion": {
+      "main": [
+        [
+          {
+            "node": "Confirm Conversion",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Storage Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Storage Error": {
+      "main": [
+        [
+          {
+            "node": "Return Storage Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "View Conversion Report": {
+      "main": [
+        [
+          {
+            "node": "Ensure Report Table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ensure Report Table": {
+      "main": [
+        [
+          {
+            "node": "Read Report Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Show Report Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Report Data": {
+      "main": [
+        [
+          {
+            "node": "Build Report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Show Report Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Report": {
+      "main": [
+        [
+          {
+            "node": "Display Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Show Report Error": {
+      "main": [
+        [
+          {
+            "node": "Report Error Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false
+  }
+}
